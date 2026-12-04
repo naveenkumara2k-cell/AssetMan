@@ -12,6 +12,24 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Auto-Extract ZIP & Locate App Root
+        id: locate
+        run: |
+          shopt -s globstar nullglob
+          for z in **/*.zip; do
+            echo "Extracting $z..."
+            unzip -qo "$z" -d _extracted
+          done
+          PKG=$(find . -maxdepth 4 -name "package.json" ! -path "*/node_modules/*" | head -n 1)
+          if [ -z "$PKG" ]; then
+            echo "ERROR: package.json not found! Please upload files from Asset_Management_Full_GitHub.zip to your repository."
+            ls -la
+            exit 1
+          fi
+          APP_DIR=$(dirname "$PKG")
+          echo "Found package.json in: $APP_DIR"
+          echo "app_dir=$APP_DIR" >> "$GITHUB_OUTPUT"
+
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
@@ -24,24 +42,28 @@ jobs:
           java-version: '17'
 
       - name: Install Capacitor & Generate Android Project
+        working-directory: ${{ steps.locate.outputs.app_dir }}
         run: |
           npm install
           npx cap add android
           npx cap sync android
 
       - name: Copy App Icon to Android Launcher
+        working-directory: ${{ steps.locate.outputs.app_dir }}
         run: |
           python3 - << 'PY'
           import os, shutil
           src = "www/app_icon_512.png"
-          for density in ["mipmap-mdpi", "mipmap-hdpi", "mipmap-xhdpi", "mipmap-xxhdpi", "mipmap-xxxhdpi"]:
-              res_dir = os.path.join("android/app/src/main/res", density)
-              if os.path.isdir(res_dir):
-                  shutil.copy2(src, os.path.join(res_dir, "ic_launcher.png"))
-                  shutil.copy2(src, os.path.join(res_dir, "ic_launcher_round.png"))
+          if os.path.exists(src):
+              for density in ["mipmap-mdpi", "mipmap-hdpi", "mipmap-xhdpi", "mipmap-xxhdpi", "mipmap-xxxhdpi"]:
+                  res_dir = os.path.join("android/app/src/main/res", density)
+                  if os.path.isdir(res_dir):
+                      shutil.copy2(src, os.path.join(res_dir, "ic_launcher.png"))
+                      shutil.copy2(src, os.path.join(res_dir, "ic_launcher_round.png"))
           PY
 
       - name: Build Debug APK
+        working-directory: ${{ steps.locate.outputs.app_dir }}
         run: |
           cd android
           chmod +x gradlew
@@ -51,13 +73,29 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: Asset-Management-APK
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          path: ${{ steps.locate.outputs.app_dir }}/android/app/build/outputs/apk/debug/app-debug.apk
 
   build-exe:
     runs-on: windows-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Auto-Extract ZIP & Locate Windows Folder
+        id: locate_win
+        shell: pwsh
+        run: |
+          Get-ChildItem -Recurse -Filter "*.zip" | ForEach-Object {
+            Expand-Archive -Path $_.FullName -DestinationPath "_extracted" -Force
+          }
+          $srv = Get-ChildItem -Recurse -Filter "server.py" | Select-Object -First 1
+          if (-not $srv) {
+            Write-Error "server.py not found! Please upload Asset_Management_Full_GitHub.zip to your repository."
+            exit 1
+          }
+          $winDir = $srv.DirectoryName
+          Write-Host "Found server.py in: $winDir"
+          "win_dir=$winDir" >> $env:GITHUB_OUTPUT
 
       - name: Setup Python 3.11
         uses: actions/setup-python@v5
@@ -68,7 +106,7 @@ jobs:
         run: python -m pip install --upgrade pyinstaller
 
       - name: Build Asset_Management.exe
-        working-directory: windows
+        working-directory: ${{ steps.locate_win.outputs.win_dir }}
         run: |
           pyinstaller --onefile --icon=app_icon.ico --name "Asset_Management" --add-data "index.html;." --add-data "manifest.json;." --add-data "sw.js;." --add-data "app_icon_192.png;." --add-data "app_icon_512.png;." server.py
 
@@ -76,4 +114,4 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: Asset-Management-Windows-EXE
-          path: windows/dist/Asset_Management.exe
+          path: ${{ steps.locate_win.outputs.win_dir }}/dist/Asset_Management.exe
