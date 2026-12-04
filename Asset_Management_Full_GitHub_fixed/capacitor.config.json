@@ -1,0 +1,8 @@
+{
+  "appId": "com.ithardware.assetmanagement",
+  "appName": "Asset Management",
+  "webDir": "www",
+  "android": {
+    "allowMixedContent": true
+  }
+}
